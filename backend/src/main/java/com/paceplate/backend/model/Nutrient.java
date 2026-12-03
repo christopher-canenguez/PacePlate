@@ -1,25 +1,27 @@
 package com.paceplate.backend.model;
 
+import java.util.List;
+
 public enum Nutrient {
 
-    CALORIES(1008, "KCAL"),
-    PROTEIN(1003, "G"),
-    CARBOHYDRATES(1005, "G"),
-    FAT(1004, "G");
+    CALORIES("KCAL", 1008, 2048, 2047),
+    PROTEIN("G", 1003),
+    CARBOHYDRATES("G", 1005),
+    FAT("G", 1004);
 
-    private final int id;
     private final String unit;
+    private final List<Integer> ids;
 
-    Nutrient(int id, String unit) {
-        this.id = id;
+    Nutrient(String unit, Integer... ids) {
         this.unit = unit;
-    }
-
-    public int getId() {
-        return id;
+        this.ids = List.of(ids);
     }
 
     public String getUnit() {
         return unit;
+    }
+
+    public List<Integer> getIds() {
+        return ids;
     }
 }

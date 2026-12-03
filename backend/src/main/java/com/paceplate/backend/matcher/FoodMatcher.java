@@ -3,14 +3,31 @@ package com.paceplate.backend.matcher;
 import java.util.List;
 import java.util.Locale;
 import java.util.Comparator;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 
 import org.springframework.stereotype.Component;
 
 import com.paceplate.backend.dto.usda.UsdaFoodResponse;
 import com.paceplate.backend.model.FoodState;
+import com.paceplate.backend.mapper.NutritionMapper;
 
 @Component
 public class FoodMatcher {
+
+    private static final int EXACT_MATCH_SCORE = 100;
+    private static final int PHRASE_MATCH_SCORE = 50;
+    private static final int WORD_MATCH_SCORE = 10;
+
+    private static final int STATE_MATCH_SCORE = 150;
+    private static final int STATE_CONFLICT_SCORE = -100;
+
+    private final NutritionMapper nutritionMapper;
+
+    public FoodMatcher(NutritionMapper nutritionMapper) {
+        this.nutritionMapper = nutritionMapper;
+    }
 
     private String normalize(String value) {
 
@@ -33,14 +50,13 @@ public class FoodMatcher {
         }
 
         if (normalizedDescription.equals(normalizedIngredient)) {
-            return 100;
+            return EXACT_MATCH_SCORE;
         }
 
         int score = 0;
 
-        if ((" " + normalizedDescription + " ")
-                .contains(" " + normalizedIngredient + " ")) {
-            score += 50;
+        if ((" " + normalizedDescription + " ").contains(" " + normalizedIngredient + " ")) {
+            score += PHRASE_MATCH_SCORE;
         }
 
         List<String> descriptionWords = List.of(normalizedDescription.split(" "));
@@ -48,7 +64,7 @@ public class FoodMatcher {
         for (String word : normalizedIngredient.split(" ")) {
 
             if (descriptionWords.contains(word)) {
-                score += 10;
+                score += WORD_MATCH_SCORE;
             }
         }
 
@@ -62,6 +78,7 @@ public class FoodMatcher {
         boolean isRaw = words.contains("raw");
 
         boolean isDry = words.contains("dry")
+                || words.contains("dried")
                 || words.contains("uncooked");
 
         boolean isCooked = words.contains("cooked")
@@ -70,15 +87,17 @@ public class FoodMatcher {
                 || words.contains("fried")
                 || words.contains("boiled")
                 || words.contains("baked")
-                || words.contains("steamed");
+                || words.contains("steamed")
+                || words.contains("broiled")
+                || words.contains("sauteed");
 
         return switch (foodState) {
 
-            case RAW -> isCooked ? -100 : isRaw ? 40 : 0;
+            case RAW -> (isCooked || isDry) ? STATE_CONFLICT_SCORE : isRaw ? STATE_MATCH_SCORE : 0;
 
-            case COOKED -> (isRaw || isDry) ? -100 : isCooked ? 40 : 0;
+            case COOKED -> (isRaw || isDry) ? STATE_CONFLICT_SCORE : isCooked ? STATE_MATCH_SCORE : 0;
 
-            case DRY -> isCooked ? -100 : isDry ? 40 : 0;
+            case DRY -> (isCooked || isRaw) ? STATE_CONFLICT_SCORE : isDry ? STATE_MATCH_SCORE : 0;
 
             case UNSPECIFIED -> 0;
         };
@@ -90,7 +109,9 @@ public class FoodMatcher {
 
         int stateScore = scoreFoodState(food.description(), foodState);
 
-        return descriptionScore + stateScore;
+        int dataTypeScore = scoreDataType(food.dataType());
+
+        return descriptionScore + stateScore + dataTypeScore;
     }
 
     public UsdaFoodResponse findBestMatch(List<UsdaFoodResponse> foods, String ingredientName, FoodState foodState) {
@@ -107,11 +128,39 @@ public class FoodMatcher {
             throw new IllegalArgumentException("Food state must not be null");
         }
 
+        Comparator<UsdaFoodResponse> comparator = Comparator
+                .comparingInt((UsdaFoodResponse food) -> calculateScore(food, ingredientName, foodState))
+                .thenComparing(UsdaFoodResponse::fdcId, Comparator.nullsFirst(Comparator.reverseOrder()));
+
         return foods.stream()
                 .filter(food -> food != null)
-                .filter(food -> scoreDescription(food.description(), ingredientName) > 0)
+                .filter(food -> hasRequiredWords(food.description(), ingredientName))
                 .filter(food -> scoreFoodState(food.description(), foodState) >= 0)
-                .max(Comparator.comparingInt(food -> calculateScore(food, ingredientName, foodState)))
+                .filter(nutritionMapper::hasRequiredNutrients)
+                .max(comparator)
                 .orElseThrow(() -> new IllegalArgumentException("No suitable food match found"));
+    }
+
+    private boolean hasRequiredWords(String description, String ingredientName) {
+
+        Set<String> descriptionWords = new HashSet<>(Arrays.asList(normalize(description).split(" ")));
+
+        return Arrays.stream(normalize(ingredientName).split(" ")).allMatch(descriptionWords::contains);
+    }
+
+    private int scoreDataType(String dataType) {
+
+        return switch (normalize(dataType)) {
+
+            case "foundation" -> 30;
+
+            case "sr legacy" -> 20;
+
+            case "survey fndds" -> 10;
+
+            case "branded" -> 0;
+
+            default -> 0;
+        };
     }
 }

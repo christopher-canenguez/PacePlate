@@ -33,13 +33,41 @@ public class NutritionMapper {
 
         private double extractNutrient(List<UsdaNutrientResponse> nutrients, Nutrient target) {
 
-                return nutrients.stream()
-                                .filter(nutrient -> nutrient.nutrientId() != null
-                                                && nutrient.nutrientId() == target.getId())
-                                .filter(nutrient -> target.getUnit().equalsIgnoreCase(nutrient.unitName()))
-                                .map(UsdaNutrientResponse::value)
-                                .filter(value -> value != null)
-                                .findFirst()
-                                .orElseThrow(() -> new IllegalArgumentException("Missing nutrient: " + target.name()));
+                for (Integer nutrientId : target.getIds()) {
+                        var matchingValue = nutrients.stream()
+                                        .filter(nutrient -> nutrient != null)
+                                        .filter(nutrient -> nutrientId.equals(nutrient.nutrientId()))
+                                        .filter(nutrient -> target.getUnit().equalsIgnoreCase(nutrient.unitName()))
+                                        .map(UsdaNutrientResponse::value)
+                                        .filter(value -> value != null)
+                                        .filter(value -> Double.isFinite(value) && value >= 0)
+                                        .findFirst();
+
+                        if (matchingValue.isPresent()) {
+                                return matchingValue.get();
+                        }
+                }
+
+                throw new IllegalArgumentException("Missing nutrient: " + target.name());
+        }
+
+        public boolean hasRequiredNutrients(
+                        UsdaFoodResponse food) {
+
+                if (food == null || food.foodNutrients() == null || food.foodNutrients().isEmpty()) {
+                        return false;
+                }
+
+                try {
+
+                        for (Nutrient nutrient : Nutrient.values()) {
+                                extractNutrient(food.foodNutrients(), nutrient);
+                        }
+
+                        return true;
+
+                } catch (IllegalArgumentException exception) {
+                        return false;
+                }
         }
 }
